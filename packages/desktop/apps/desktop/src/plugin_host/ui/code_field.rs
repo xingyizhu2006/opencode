@@ -14,6 +14,7 @@ use super::nodes::field::{
 };
 use crate::App;
 use crate::palette::{kit, pal};
+use crate::plugin_host::cx;
 
 thread_local! {
     /// Small bounded cache mapping logical line count -> formatted gutter string.
@@ -72,6 +73,8 @@ pub(super) fn build(
     let p = *pal(a.dark());
     let line_numbers = a.flag("lineNumbers");
     let mono = a.flag("mono") || line_numbers;
+    let grow = a.number("grow").filter(|n| n.is_finite() && *n > 0.0).map(|n| n as f32);
+    let fill = grow.is_some() || a.number("h").is_some();
     let disabled = a.flag("disabled");
     let read_only = a.flag("readOnly");
     let invalid = a.flag("invalid");
@@ -86,7 +89,7 @@ pub(super) fn build(
     let line_height = 20.0;
     let text_dir = dir(a).unwrap_or(if mono { rune::Direction::Ltr } else { rune::Direction::Auto });
 
-    if !mono && !line_numbers {
+    if !mono && !line_numbers && !fill {
         let is_aux = seed.is_some();
         let min_rows = a.number("minRows").map_or(2, |n| (n.max(1.0)) as usize).min(24);
         let max_rows = a.number("maxRows").map_or(10, |n| (n.max(min_rows as f64)) as usize).min(48);
@@ -96,7 +99,7 @@ pub(super) fn build(
             .invalid(invalid)
             .disabled(disabled)
             .read_only(read_only)
-            .spellcheck(!mono)
+            .spellcheck(!mono && cx::with_app(|app| app.settings.spellcheck).unwrap_or(false))
             .line_home_end(true)
             .return_inserts_newline(true)
             .auto_grow(min_rows, max_rows);
@@ -147,10 +150,15 @@ pub(super) fn build(
         return built;
     }
 
-    let font = TextStyle::new(13.0, 440.0).mono().lh(line_height);
+    let font = if mono {
+        TextStyle::new(13.0, 440.0).mono().lh(line_height)
+    } else {
+        TextStyle::new(13.0, 440.0).lh(line_height)
+    };
+    let spellcheck = !mono && cx::with_app(|app| app.settings.spellcheck).unwrap_or(false);
     let is_aux = seed.is_some();
     let mut input = session_view::style::field(edit, font)
-        .spellcheck(false)
+        .spellcheck(spellcheck)
         .placeholder(a.string("placeholder").unwrap_or_default().to_owned(), p.faint)
         .selection_style(p.field_selection)
         .color(if disabled { p.faint } else { p.text })
@@ -254,6 +262,9 @@ pub(super) fn build(
     }
     if let Some(h) = a.number("h").filter(|h| *h > 0.0) {
         box_el = box_el.h(h as f32);
+    }
+    if let Some(g) = grow {
+        box_el = box_el.grow(g);
     }
     if disabled {
         box_el = box_el.layer_opacity(0.5);

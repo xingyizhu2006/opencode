@@ -42,6 +42,12 @@ impl RowSpec {
         row: &TurnRow,
     ) -> Option<El> {
         let TurnSpan { start, end, pt } = span;
+        if t.messages[start..end]
+            .iter()
+            .any(|message| matches!(message, Message::Assistant(a) if s.message_display_edit(&t.session, &a.id).is_some()))
+        {
+            return None;
+        }
         let fade = ctx.fade;
         let block = row.block as usize;
         let (end, turn_live) = proj.turn_bounds(start, end, row.live);

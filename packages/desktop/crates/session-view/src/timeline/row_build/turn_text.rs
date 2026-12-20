@@ -1,7 +1,9 @@
 //! Memoized and unmemoized row builders for assistant text parts (`RowContent::TurnText`).
 
+use std::borrow::Cow;
+
 use opencode_kit::model::{self, Message, Part, Transcript};
-use rune::{El, col};
+use rune::{El, col, row};
 
 use super::RowShell;
 use super::super::group_hash::RowMemoContext;
@@ -58,14 +60,57 @@ impl RowSpec {
         proj: &Projection,
         scan: Option<TextScan>,
     ) -> El {
-        let (message, full_len) = (t.messages[mi].id(), body.len());
+        let message = t.messages[mi].id();
+        if let Some(edited) = s.message_display_edit(&t.session, message) {
+            let show_original = s.message_display_shows_original(&t.session, message);
+            let last_text = match &t.messages[mi] {
+                Message::Assistant(a) => a.parts.iter().rposition(|p| matches!(p, Part::Text { .. })),
+                _ => None,
+            };
+            let anchor = last_text == Some(part);
+            let shown: Cow<'_, str> = if show_original {
+                match &t.messages[mi] {
+                    Message::Assistant(a) => match &a.parts[part] {
+                        Part::Text { text } => text.as_cow(),
+                        _ => Cow::Borrowed(body),
+                    },
+                    _ => Cow::Borrowed(body),
+                }
+            } else if anchor {
+                Cow::Borrowed(edited.as_ref())
+            } else {
+                Cow::Borrowed("")
+            };
+            let shown_body = shown.as_ref();
+            let body_scan = Some(text_scan(None, None, shown_body, false));
+            return self.text_row_shown(
+                s,
+                p,
+                t,
+                mi,
+                part,
+                shown_body,
+                shown_body.len(),
+                1.0,
+                false,
+                false,
+                pt,
+                footer_text(t, mi, part),
+                0.0,
+                body_scan,
+                None,
+                None,
+                anchor.then_some(show_original),
+            );
+        }
+        let (message, full_len) = (message, body.len());
         let (paced, reveal) = s.line_hold().presentation(&t.session, message, part, fade);
         let shown_body = paced.filter(|&n| body.is_char_boundary(n)).map_or(body, |n| &body[..n]);
         let streaming = live || paced.is_some() || s.working_state().settling_row(&t.session, &self.key, message, part);
         let proof = streaming.then(|| t.text_append_proof(mi, part)).flatten();
         let body_scan = text_scan_prefix(scan, (shown_body.len() < full_len).then_some(proof).flatten(), shown_body, full_len);
         let room = if streaming { self.stream_room(proj) } else { 0.0 };
-        self.text_row_shown(s, p, t, mi, part, shown_body, full_len, reveal, live, streaming, pt, footer_text(t, mi, part), room, body_scan, proof, None)
+        self.text_row_shown(s, p, t, mi, part, shown_body, full_len, reveal, live, streaming, pt, footer_text(t, mi, part), room, body_scan, proof, None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -87,6 +132,7 @@ impl RowSpec {
         body_scan: Option<TextScan>,
         proof: Option<model::TextAppendProof>,
         resolved_chips: Option<Vec<crate::session_chips::ResolvedChip>>,
+        display_toggle: Option<bool>,
     ) -> El {
         let (message, prompt) = (t.messages[mi].id(), prompt_dir(t, mi));
         let stream_key = super::stream_key::for_text_part(s, &t.session, message, part, &self.key, shown_body.len(), full_len, streaming, proof);
@@ -106,7 +152,24 @@ impl RowSpec {
         // An open drawing grows, but the canonical layout may shrink. Release Rune's
         // streaming height floor at the close, even before text.ended. The same live
         // tail GrowTrack keeps its velocity and the row's landing callback.
-        let row = self.wrap_text(s, max_w, pl, streaming, landing, col().w_full().pt(if shown_body.trim().is_empty() { 0.0 } else { pt }).child(md_el));
+        let mut content = col().w_full().pt(if shown_body.trim().is_empty() { 0.0 } else { pt }).child(md_el);
+        if let Some(showing_original) = display_toggle {
+            content = content.child(
+                row()
+                    .key("display-toggle-row")
+                    .w_full()
+                    .justify_end()
+                    .mt(4.0)
+                    .child(crate::message_display::toggle_button(
+                        s,
+                        p,
+                        &t.session,
+                        message,
+                        showing_original,
+                    )),
+            );
+        }
+        let row = self.wrap_text(s, max_w, pl, streaming, landing, content);
         // Cards and diagrams keep their own edge.
         let row = if streaming && facts.trim > 0.0 && !facts.release_floor
             && !s.reduced_motion() && !s.software_decorative_reduced()
@@ -140,6 +203,9 @@ impl RowSpec {
         let Message::Assistant(a) = &t.messages[message] else {
             return None;
         };
+        if s.message_display_edit(&t.session, &a.id).is_some() {
+            return None;
+        }
         let Some(Part::Text { text: body }) = a.parts.get(part) else {
             return None;
         };
@@ -225,10 +291,10 @@ impl RowSpec {
             let shown_body = paced_slice.map_or(full.as_ref(), |n| &full[..n]);
             if has_math {
                 rune_kit::math::collect(&self.key, || {
-                    self.text_row_shown(s, p, t, message, part, shown_body, body.len(), reveal, live, streaming, pt, footer, room, Some(body_scan), proof, resolved_chips)
+                    self.text_row_shown(s, p, t, message, part, shown_body, body.len(), reveal, live, streaming, pt, footer, room, Some(body_scan), proof, resolved_chips, None)
                 })
             } else {
-                self.text_row_shown(s, p, t, message, part, shown_body, body.len(), reveal, live, streaming, pt, footer, room, Some(body_scan), proof, resolved_chips)
+                self.text_row_shown(s, p, t, message, part, shown_body, body.len(), reveal, live, streaming, pt, footer, room, Some(body_scan), proof, resolved_chips, None)
             }
         }))
     }

@@ -9,7 +9,7 @@ pub(super) use markdown::markdown_view_top;
 
 use opencode_kit::model::{self, InboxItem, Message, Part, Transcript};
 use opencode_ui::virtual_key::with_prefixed_key;
-use rune::{Color, El, TextHighlight, TextStyle, Tx, row, text};
+use rune::{Color, El, TextHighlight, TextStyle, Tx, col, row, text};
 
 use crate::TimelineHost;
 use crate::focus::FocusExt as _;
@@ -201,6 +201,8 @@ pub fn user_bubble<S: TimelineHost>(
     glow: f32,
     position: PromptPosition,
     quotes: Option<El>,
+    edited: Option<&str>,
+    show_original: bool,
 ) -> El {
     let pending = position != PromptPosition::Delivered;
     let Place {
@@ -324,6 +326,24 @@ pub fn user_bubble<S: TimelineHost>(
             moving_fold,
         },
     );
+    let face = if edited.is_some() {
+        face.child(
+            row()
+                .key("display-toggle-row")
+                .w_full()
+                .justify_end()
+                .mt(4.0)
+                .child(crate::message_display::toggle_button(
+                    s,
+                    p,
+                    session,
+                    id,
+                    show_original,
+                )),
+        )
+    } else {
+        face
+    };
     // A right-click anywhere on the bubble opens its menu (when it was sent, Copy, Fork, Revert),
     // at the pointer.
     let face = crate::images::menu::on_message::<S>(face, session, id);
@@ -334,7 +354,7 @@ pub fn user_bubble<S: TimelineHost>(
     };
     let definite_width = scan.is_active() && scan.has_block();
     if pending {
-        return ui::wrap_bubble_row(face, status, None, over, moving_fold, definite_width);
+        return ui::wrap_bubble_row(face, status, None, None, over, moving_fold, definite_width);
     }
     // A run's bubbles share one footer, under its last one, shown while any of them is hovered.
     let assistive = s.assistive();
@@ -349,7 +369,38 @@ pub fn user_bubble<S: TimelineHost>(
         let actions = s.user_actions(p, session, id);
         ui::prompt_footer(p, copy, actions, sent_label(id, s.now_minute_ms()), hover, open, compact)
     });
-    ui::wrap_bubble_row(face, status, footer.flatten(), over, moving_fold, definite_width)
+    // Plugin `session.message.footer` slots under this user prompt: `messageId` is the user
+    // message id and the assistant-turn metrics are zero.
+    let plugin_footer = (s.message_footer_version() != 0)
+        .then(|| {
+            let slots = s.message_footer(
+                p,
+                &super::tail::MessageFooterInfo {
+                    session_id: session,
+                    message_id: id,
+                    model: None,
+                    provider: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    reasoning_tokens: 0,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    cost: 0.0,
+                    steps: 0,
+                    completed: true,
+                },
+            );
+            (!slots.is_empty()).then(|| {
+                col()
+                    .key("plugin-message-footer")
+                    .mt(4.0)
+                    .gap(4.0)
+                    .items_end()
+                    .children(slots)
+            })
+        })
+        .flatten();
+    ui::wrap_bubble_row(face, status, footer.flatten(), plugin_footer, over, moving_fold, definite_width)
 }
 
 /// The hover group a run of prompts shares with the footer under its last bubble (`end`), which

@@ -126,7 +126,8 @@ impl RowSpec {
         let Message::User { id, text, .. } = &t.messages[message] else {
             return None;
         };
-        if s.user_glow_at(id).is_some()
+        if s.message_display_edit(&t.session, id).is_some()
+            || s.user_glow_at(id).is_some()
             || s.user_menu_open_on(id)
             || !model::user_comments(id).is_empty()
             || !opencode_kit::mention::user_mentions(id).is_empty()
@@ -161,7 +162,7 @@ impl RowSpec {
             pf.quotes_spring,
             [pf.fold.viewport.to_bits(), top.to_bits()],
             (s.user_status_version(id), md_aux, parts::footer_stamp(s, t, id)),
-            (turn, more),
+            (turn, more, s.message_footer_version()),
         );
         let ver_hash = stamp_cache::hash_content_ver(stamp_cache::TAG_USER, ver);
         if let Some(w) = cache
@@ -176,7 +177,25 @@ impl RowSpec {
         Some(self.memo_row_hashed(p, shell, ver_hash, || {
             let text_cow = text.as_cow();
             let run = Place { above, below, top, fold: pf.fold };
-            self.wrap_turn(s, turn, more, &text_cow, user_bubble(s, p, &t.session, id, &text_cow, run, 0.0, PromptPosition::Delivered, None))
+            self.wrap_turn(
+                s,
+                turn,
+                more,
+                &text_cow,
+                user_bubble(
+                    s,
+                    p,
+                    &t.session,
+                    id,
+                    &text_cow,
+                    run,
+                    0.0,
+                    PromptPosition::Delivered,
+                    None,
+                    None,
+                    false,
+                ),
+            )
         }))
     }
 
@@ -223,7 +242,7 @@ impl RowSpec {
         );
         Some(self.memo_row(p, shell, stamp_cache::TAG_PENDING, ver, || {
             let run = Place { above, below, top, fold: pf.fold };
-            self.wrap(s, user_bubble(s, p, &t.session, id, &label, run, 0.0, position, None))
+            self.wrap(s, user_bubble(s, p, &t.session, id, &label, run, 0.0, position, None, None, false))
         }))
     }
 
@@ -252,25 +271,35 @@ impl RowSpec {
         let Message::User { id, text, .. } = &t.messages[message] else {
             unreachable!()
         };
-        let text_cow = text.as_cow();
+        let original = text.as_cow();
+        let edited = s.message_display_edit(&t.session, id);
+        let show_original = s.message_display_shows_original(&t.session, id);
+        let text_cow = match (&edited, show_original) {
+            (Some(edit), false) => std::borrow::Cow::Borrowed(edit.as_ref()),
+            _ => original,
+        };
+        let body = text_cow.as_ref();
         let glow = s.user_glow_at(id).map_or(0.0, |at| crate::knobs::glow(s.knobs(), s.clock() - at));
-        let fold = unmemoized_prompt_fold(s, &t.session, id, &text_cow);
+        let fold = unmemoized_prompt_fold(s, &t.session, id, body);
         let run = Place { above, below, top, fold };
         let bubble = user_bubble(
             s,
             p,
             &t.session,
             id,
-            &text_cow,
+            body,
             run,
             glow,
             PromptPosition::Delivered,
-            crate::user_parts::quotes_on_message(s, p, &t.session, id, &text_cow, false),
+            crate::user_parts::quotes_on_message(s, p, &t.session, id, body, false),
+            edited.as_deref(),
+            show_original,
         );
         if !s.assistive() {
-            return self.wrap(s, bubble);
+            self.wrap(s, bubble)
+        } else {
+            self.wrap_turn(s, turn_of(t, message), s.more_above(&t.session), body, bubble)
         }
-        self.wrap_turn(s, turn_of(t, message), s.more_above(&t.session), &text_cow, bubble)
     }
 
     pub(super) fn build_pending_unmemoized<S: TimelineHost>(
@@ -290,7 +319,7 @@ impl RowSpec {
                 let label = if cards.is_some() { item.text.clone() } else { s.pending_steer_label(item) };
                 let fold = unmemoized_prompt_fold(s, &t.session, id, &label);
                 let run = Place { above, below, top, fold };
-                user_bubble(s, p, &t.session, id, &label, run, 0.0, position, cards)
+                user_bubble(s, p, &t.session, id, &label, run, 0.0, position, cards, None, false)
             }
             None => col(),
         };

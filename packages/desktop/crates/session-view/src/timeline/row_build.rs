@@ -54,12 +54,14 @@ impl RowSpec {
     pub(super) fn host_version<S: TimelineHost>(&self, s: &S, session: &str) -> u64 {
         use std::hash::{DefaultHasher, Hasher};
         let find = s.find_row_version(&self.key);
-        if !matches!(&self.content, RowContent::Turn { detail, .. } if detail.has_mcp_app) {
+        let display = s.message_display_version();
+        let mcp = matches!(&self.content, RowContent::Turn { detail, .. } if detail.has_mcp_app);
+        if display == 0 && !mcp {
             return find;
         }
         let mut h = DefaultHasher::new();
-        let enabled = s.mcp_apps_enabled(session);
-        (find, enabled, enabled.then(|| s.mcp_apps_stamp(session))).hash(&mut h);
+        let enabled = mcp.then(|| s.mcp_apps_enabled(session));
+        (find, display, enabled, enabled.map(|_| s.mcp_apps_stamp(session))).hash(&mut h);
         h.finish()
     }
 
@@ -118,7 +120,8 @@ impl RowSpec {
         let Message::User { id, text, .. } = &t.messages[message] else {
             return None;
         };
-        if s.user_glow_at(id).is_some()
+        if s.message_display_edit(&t.session, id).is_some()
+            || s.user_glow_at(id).is_some()
             || s.user_menu_open_on(id)
             || !model::user_comments(id).is_empty()
         {
@@ -167,7 +170,7 @@ impl RowSpec {
             (quotes, fold_spring),
             [fold.viewport.to_bits(), top.to_bits()],
             (s.user_status_version(id), md_aux, super::parts::footer_stamp(s, t, id)),
-            (turn, more),
+            (turn, more, s.message_footer_version()),
         );
         let ver_hash = stamp_cache::hash_content_ver(stamp_cache::TAG_USER, ver);
         if let Some(w) = cache
@@ -210,6 +213,8 @@ impl RowSpec {
                     0.0,
                     super::PromptPosition::Delivered,
                     None,
+                    None,
+                    false,
                 ),
             )
         }))

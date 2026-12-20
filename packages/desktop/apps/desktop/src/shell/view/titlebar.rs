@@ -21,6 +21,13 @@ const STRIP_BUCKET_PT: f32 = 8.0;
 /// The width Desktop keeps for the traffic lights before top tabs (`macTrafficLightsBaseWidth`).
 const LIGHTS_W: f32 = 74.0;
 
+/// A pushpin for the always-on-top titlebar toggle.
+static PIN: Icon = Icon {
+    name: "titlebar-pin",
+    view: 16.0,
+    body: r#"<path d="M9.5 1.75L14.25 6.5L12.4 8.35C12.05 8.7 11.85 9.18 11.85 9.68V11.5L9.5 9.15L4.9 13.75L2.25 11.1L6.85 6.5L4.5 4.15H6.32C6.82 4.15 7.3 3.95 7.65 3.6L9.5 1.75Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 /// Matched-flight ids for the controls that move between the titlebar and the sidebar.
 pub(crate) const NAV_HOME: &str = "shell-nav-home";
 pub(crate) const NAV_SEARCH: &str = "shell-nav-search";
@@ -103,12 +110,9 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
     // A narrow window's row holds one trigger for the tabs' drawer, `px-2` (`titlebar.tsx:755`),
     // and the titlebar items' row 6 after it (`gap-1.5`).
     if chrome.narrow {
-        let items = crate::plugin_host::titlebar_items(s, p);
         let trigger = narrow_tabs_trigger(s, p);
-        let mut built = bar.trailing_padding(if items.is_some() { 8.0 } else { 8.0 + 6.0 }).tabs(trigger);
-        if let Some(items) = items {
-            built = built.trailing(items);
-        }
+        let mut built = bar.trailing_padding(8.0).tabs(trigger);
+        built = built.trailing(titlebar_trailing(s, p));
         // Along the foot, its controls sit in the row's top 36, 8 clear of the window's edge.
         if chrome.bottom {
             let row = built
@@ -138,13 +142,7 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
             toggle_button(s, p, false, false)
         };
         let mut built = bar.leading(toggle);
-        if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
-            let items = match ui_direction() {
-                rune::Direction::Rtl => items.ml(12.0),
-                _ => items.mr(12.0),
-            };
-            built = built.trailing(items);
-        }
+        built = built.trailing(titlebar_trailing(s, p));
         return Some(built.build(&crate::palette::kit(p)).window_drag_thresholded());
     }
     // `-me-0.5`: the first tab's avatar 10 from Search, past the row's gap and the tab's own inset (#63108).
@@ -186,13 +184,7 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
         Some(pins) => bar.leading(pins.no_window_drag()),
         None => bar,
     };
-    if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
-        let items = match ui_direction() {
-            rune::Direction::Rtl => items.ml(12.0),
-            _ => items.mr(12.0),
-        };
-        bar = bar.trailing(items);
-    }
+    bar = bar.trailing(titlebar_trailing(s, p));
     Some(bar.tabs(strip).build(&crate::palette::kit(p)).window_drag_thresholded())
 }
 
@@ -209,6 +201,36 @@ fn leading_pad(top: bool, caption_row: bool, lights: f32, zoom: f32) -> f32 {
         _ if lights > 0.0 => (LIGHTS_W / zoom - lights).max(0.0) + 10.0,
         _ => 8.0,
     }
+}
+
+/// The trailing titlebar controls: plugin titlebar items followed by the always-on-top pin.
+fn titlebar_trailing(s: &App, p: &Pal) -> El {
+    let pin = pin_button(s, p);
+    let Some(items) = crate::plugin_host::titlebar_items(s, p) else { return pin };
+    row()
+        .key("titlebar-trailing-items")
+        .gap(6.0)
+        .center_y()
+        .no_window_drag()
+        .child(items)
+        .child(pin)
+}
+
+/// The titlebar pushpin toggle: toggles the native window's always-on-top stacking level.
+fn pin_button(s: &App, p: &Pal) -> El {
+    let pinned = s.window.topmost;
+    let label = if pinned { t!("rune.titlebar.unpinTop") } else { t!("rune.titlebar.pinTop") };
+    nav_button(p, "pin-top", label, &PIN, pinned)
+        .help(label)
+        .on_press(|s: &mut App, tx: &mut Tx| {
+            let on = !s.window.topmost;
+            s.window.topmost = on;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(handle) = crate::windows::handle(&s.window.id) {
+                handle.set_always_on_top(on);
+            }
+            tx.instant();
+        })
 }
 
 /// A titlebar icon button (`IconButton` ghost-muted large, `!w-9`): 36 × 28, the hover wash,
