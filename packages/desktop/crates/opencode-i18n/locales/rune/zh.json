@@ -611,5 +611,7 @@
   "rune.navigation.view.row": "显示",
   "rune.rename.auto": "自动",
   "rune.sections.addTo": "添加到分组",
-  "rune.sidebar.unsentDraft": "未发送的草稿"
+  "rune.sidebar.unsentDraft": "未发送的草稿",
+  "rune.titlebar.pinTop": "窗口置顶",
+  "rune.titlebar.unpinTop": "取消置顶"
 }

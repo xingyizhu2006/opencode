@@ -185,6 +185,8 @@ pub struct Window {
     pub life: life::Life,
     /// The last window, hidden in the macOS Dock or Windows system tray.
     pub hidden: bool,
+    /// Whether the titlebar pin keeps this window above other windows.
+    pub topmost: bool,
     /// Its display scale before or outside `view` (from the opening display, `placement`, or web).
     pub scale: f32,
     /// It holds the keyboard (`on_focus`): only then does it report what's seen as viewed.

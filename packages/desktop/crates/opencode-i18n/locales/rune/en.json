@@ -885,5 +885,7 @@
   "rune.command.prompt.submit": "Send prompt",
   "rune.search.type": "Type",
   "rune.settings.followUp.unbound": "Choose whether to queue follow-ups or steer the current turn.",
-  "rune.settings.shortcuts.promptNeedsModifier": "Use a modifier key, Enter, or a function key for prompt shortcuts."
+  "rune.settings.shortcuts.promptNeedsModifier": "Use a modifier key, Enter, or a function key for prompt shortcuts.",
+  "rune.titlebar.pinTop": "Keep window on top",
+  "rune.titlebar.unpinTop": "Stop keeping window on top"
 }
